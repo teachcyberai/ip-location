@@ -1,0 +1,404 @@
+<!--START: Dual IP Tracker (Clean — 7 providers + Final Merged)-->
+<div style="backdrop-filter: blur(12px); background: rgba(255, 255, 255, 0.25); border-radius: 22px; box-shadow: rgba(0, 0, 0, 0.18) 0px 12px 28px; font-family: &quot;Segoe UI&quot;, Arial; margin: 0px auto; max-width: 980px; padding: 40px 20px; width: 100%;">
+
+  <h2 style="align-items: center; color: #0a2540; display: flex; font-size: 26px; font-weight: 800; gap: 8px; justify-content: center; letter-spacing: 0.5px; margin: 0px 0px 16px; text-align: center;">
+    🌍 <span style="-webkit-background-clip: text; -webkit-text-fill-color: transparent; background: linear-gradient(90deg, rgb(0, 124, 240), rgb(0, 223, 216)) padding-box text;">
+      Dual IP Tracker</span>
+  </h2>
+
+  <p style="color: #333333; font-size: 15px; margin: 0px 0px 18px; text-align: center;">
+    আপনার IPv4 ও IPv6 দেখুন, অথবা যেকোনো IP সার্চ করুন:
+  </p>
+
+  <div class="search-row" style="align-items: center; display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; margin: 0px auto 8px; max-width: 760px;">
+    <input id="ipInput" placeholder="🔎 Enter IPv4/IPv6 (Optional)" type="text" />
+    <button id="searchBtn" onclick="getIPInfo()">🔍 Search</button>
+    <button id="exportBtn" style="background: rgb(247, 253, 255); border-radius: 12px; border: 1px solid rgb(214, 231, 255); cursor: pointer; padding: 12px 14px;" title="Export last result as JSON">⬇️ Export JSON</button>
+    <button id="copyAllBtn" style="background: rgb(251, 255, 249); border-radius: 12px; border: 1px solid rgb(230, 247, 239); cursor: pointer; padding: 12px 14px;" title="Copy last result JSON">📋 Copy</button>
+  </div>
+
+  <div id="status" style="color: #444444; font-size: 14px; margin-top: 6px; text-align: center;"></div>
+  <div id="result" style="margin-top: 18px; overflow-x: hidden;"></div>
+
+  <div id="historyWrap" style="margin-top: 12px;">
+    <h4 style="color: #112233; font-size: 14px; margin: 8px 0px 6px;">Recent (local)</h4>
+    <div id="history" style="display: flex; flex-wrap: wrap; gap: 8px;"></div>
+  </div>
+</div>
+
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { width:100%; overflow-x:hidden; }
+
+  #searchBtn {
+    padding:14px 26px;
+    border:none;
+    background:linear-gradient(135deg,#007cf0,#00dfd8);
+    color:#fff;
+    font-weight:600;
+    border-radius:14px;
+    cursor:pointer;
+    font-size:15px;
+    box-shadow:0 6px 14px rgba(0,124,240,.35);
+    transition:transform .25s ease, box-shadow .25s ease;
+  }
+  #searchBtn:hover { transform: scale(1.08); box-shadow: 0 8px 22px rgba(0,124,240,.55); }
+  #searchBtn:active { transform: scale(0.97); box-shadow: 0 4px 12px rgba(0,124,240,.4); }
+
+  #ipInput {
+    padding:14px 18px;
+    flex:1;
+    min-width:180px;
+    border-radius:14px;
+    border:1px solid #cfd6e3;
+    background:linear-gradient(135deg,#ffffff,#f7fbff);
+    box-shadow: inset 0 2px 6px rgba(0,0,0,0.05),
+                0 3px 8px rgba(0,124,240,0.10);
+    outline:none;
+    font-size:15px;
+    transition: all .3s ease;
+    max-width:100%;
+  }
+  #ipInput:hover { border-color:#00c6ff; background:linear-gradient(135deg,#ffffff,#f0faff); }
+  #ipInput:focus {
+    border-color:#007cf0;
+    background:linear-gradient(135deg,#ffffff,#eaf6ff);
+    animation: softGlow 2s infinite ease-in-out;
+  }
+  @keyframes softGlow {
+    0% { box-shadow: 0 0 0 4px rgba(0,124,240,0.15), 0 6px 14px rgba(0,124,240,0.20); }
+    50% { box-shadow: 0 0 0 4px rgba(0,124,240,0.35), 0 6px 14px rgba(0,124,240,0.40); }
+    100% { box-shadow: 0 0 0 4px rgba(0,124,240,0.15), 0 6px 14px rgba(0,124,240,0.20); }
+  }
+
+  #result > .result-card {
+    transition: transform 0.25s ease, box-shadow 0.25s ease;
+    border-radius:14px;
+    overflow:hidden;
+    background-clip: padding-box, border-box;
+    border:2px solid transparent;
+    box-shadow:0 8px 22px rgba(0,0,0,0.12);
+    margin-bottom:22px;
+    max-width:100%;
+  }
+
+  .card-grid {
+    display:grid;
+    grid-template-columns:repeat(auto-fit, minmax(180px,1fr));
+    gap:14px;
+  }
+  .field-row { padding:12px 14px;border-radius:12px;background:#f9fbff;border:1px solid #e3e9f3; display:flex;align-items:center;justify-content:space-between;gap:8px; }
+  .small-btn { padding:6px 8px;border-radius:8px;border:1px solid #e1e7f8;background:#fff;cursor:pointer;font-size:13px; }
+
+  @media (max-width: 420px) { .card-grid { grid-template-columns: 1fr; } }
+</style>
+
+<script>
+/* helpers */
+function countryCodeToFlagEmoji(code) {
+  if(!code || typeof code !== 'string' || code.length !== 2) return '';
+  const A = 0x41;
+  const base = 0x1F1E6;
+  return String.fromCodePoint(...[code.toUpperCase().charCodeAt(0)-A+base, code.toUpperCase().charCodeAt(1)-A+base]);
+}
+
+/* merge provider results into a friendly object */
+function mergeProviderData(resultsArray, ipFallback) {
+  const out = {
+    ip: ipFallback || '',
+    country_name: '',
+    country_code: '',
+    continent: '',
+    region: '',
+    city: '',
+    postal: '',
+    org: '',
+    timezone: '',
+    asn: '',
+    currency: '',
+    languages: '',
+    flag: ''
+  };
+
+  for (const data of resultsArray) {
+    if(!data) continue;
+    out.ip = out.ip || data.ip || data.query || data.ipAddress || data.ipAddressV4 || data.ip_address || '';
+    out.country_name = out.country_name || data.country_name || data.country || data.countryName || data.country_name || '';
+    // many APIs use "country_code" or "countryCode" or "country"
+    out.country_code = out.country_code || data.country_code || data.countryCode || (data.country && data.country.length===2 ? data.country : '') || '';
+    out.continent = out.continent || data.continent_name || data.continent || data.continentName || '';
+    out.region = out.region || data.region || data.regionName || data.stateProv || data.regionName || '';
+    out.city = out.city || data.city || data.cityName || '';
+    out.postal = out.postal || data.postal || data.zip || data.postal_code || '';
+    out.org = out.org || data.org || data.isp || data.organization || data.as_org || data.hostname || '';
+    out.timezone = out.timezone || data.timezone || data.timeZone || data.tz || '';
+    if(!out.asn) {
+      if(data.asn && typeof data.asn === 'string') out.asn = data.asn;
+      else if(data.asn && typeof data.asn === 'object') out.asn = data.asn.asn || data.asn.number || '';
+      else if(data.as && typeof data.as === 'string') out.asn = data.as;
+      else if(data.org && typeof data.org === 'string' && data.org.toLowerCase().startsWith('asn')) out.asn = data.org.split(' ')[0];
+    }
+    out.currency = out.currency || data.currency || data.currency_code || '';
+    out.languages = out.languages || data.languages || data.language || data.lang || '';
+  }
+  out.flag = countryCodeToFlagEmoji(out.country_code || '');
+  return out;
+}
+
+/* basic public IP fetchers */
+async function fetchIP(version="v4"){
+  try{
+    const url = version==="v6" ? "https://api64.ipify.org?format=json" : "https://api.ipify.org?format=json";
+    const res = await fetch(url);
+    if(!res.ok) return null;
+    const data = await res.json();
+    return data.ip || null;
+  }catch{ return null; }
+}
+
+/* Only 7 CORS-friendly providers (front-end safe) */
+async function getIPDetailsRaw(ip) {
+  const providers = [
+    {name:'ipapi.co', url:`https://ipapi.co/${ip}/json/`},
+    {name:'ipwho.is', url:`https://ipwho.is/${ip}`},
+    {name:'db-ip', url:`https://api.db-ip.com/v2/free/${ip}`},
+    {name:'ipinfo.io', url:`https://ipinfo.io/${ip}/json`},
+    {name:'ip-api.com', url:`https://ip-api.com/json/${ip}`},
+    {name:'ipwhois.app', url:`https://ipwhois.app/json/${ip}`},
+    {name:'iplocate.io', url:`https://iplocate.io/api/lookup/${ip}`}
+  ];
+
+  const promises = providers.map(async p => {
+    try {
+      const res = await fetch(p.url, {cache:'no-cache'});
+      if(!res.ok) return null;
+      const json = await res.json();
+      // some providers send error fields
+      if(json && (json.success === false || json.status === 'fail' || json.error)) return null;
+      return {...json, __provider: p.name};
+    } catch(e){ return null; }
+  });
+
+  const results = await Promise.all(promises);
+  return results.filter(Boolean);
+}
+
+/* render single card (provider or final) */
+function formatDetailsMerged(d,label){
+  // sanitize simple values to avoid "undefined"
+  const safe = v => (v===undefined || v===null) ? '' : String(v);
+  return `
+  <div class="result-card" style="
+      background-clip: padding-box, border-box;
+      background-image: linear-gradient(rgba(255,255,255,0.95), rgba(255,255,255,0.95)),
+                        linear-gradient(135deg,#007cf0,#00dfd8);
+      border:2px solid transparent;
+      border-radius:14px;
+      overflow:hidden;">
+    <div style="padding:16px 18px;border-bottom:1px solid #e9eff7;
+                background:linear-gradient(90deg,#f8fbff,#eef7ff);
+                font-size:17px;font-weight:700;color:#0a2a66;
+                display:flex;align-items:center;gap:8px;">
+      <span style="font-size:18px;">📌</span> ${label}
+      <div style="margin-left:8px;font-size:14px;color:#075;opacity:.9;">${safe(d.flag)?safe(d.flag)+' ':''}${safe(d.country_name)} ${safe(d.country_code)?'('+safe(d.country_code)+')':''}</div>
+    </div>
+
+    <div class="card-grid" style="padding:18px;">
+      <div class="field-row"><div><strong>🔹 IP:</strong> ${safe(d.ip)||"N/A"}</div><div></div></div>
+      <div class="field-row"><div><strong>🌍 Country:</strong> ${safe(d.country_name)||"N/A"}</div><div></div></div>
+      <div class="field-row"><div><strong>🌐 Continent:</strong> ${safe(d.continent)||"N/A"}</div><div></div></div>
+      <div class="field-row"><div><strong>📍 Region:</strong> ${safe(d.region)||"N/A"}</div><div></div></div>
+      <div class="field-row"><div><strong>🏙️ City:</strong> ${safe(d.city)||"N/A"}</div><div></div></div>
+      <div class="field-row"><div><strong>📮 Postal:</strong> ${safe(d.postal)||"N/A"}</div><div></div></div>
+      <div class="field-row"><div><strong>🌐 ISP/Org:</strong> ${safe(d.org)||"N/A"}</div><div></div></div>
+      <div class="field-row"><div><strong>🔢 ASN:</strong> ${safe(d.asn)||"N/A"}</div><div></div></div>
+      <div class="field-row"><div><strong>💱 Currency:</strong> ${safe(d.currency)||"N/A"}</div><div></div></div>
+      <div class="field-row"><div><strong>🗣️ Languages:</strong> ${safe(d.languages)||"N/A"}</div><div></div></div>
+      <div class="field-row"><div><strong>🕒 Timezone:</strong> ${safe(d.timezone)||"N/A"}</div><div></div></div>
+    </div>
+
+    <div style="display:flex;gap:8px;padding:12px 18px;border-top:1px solid #eef5ff;background:#fbfdff;">
+      <button class="small-btn" onclick='downloadJSON(${JSON.stringify(d).replace(/</g,"\\u003c")})'>Download JSON</button>
+      <button class="small-btn" onclick='saveToHistory(${JSON.stringify(d).replace(/</g,"\\u003c")})'>Save to Recent</button>
+    </div>
+  </div>`;
+}
+
+/* copy helper */
+function copyText(text){
+  try{
+    navigator.clipboard.writeText(text);
+    const s = document.getElementById('status');
+    s.textContent = "✅ Copied!";
+    setTimeout(()=>s.textContent='',1100);
+  }catch(e){ alert('Copy failed'); }
+}
+
+/* download helper */
+function downloadJSON(obj){
+  const blob = new Blob([JSON.stringify(obj, null, 2)], {type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = (obj.ip || 'ip-result') + '.json';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+/* Local history (localStorage) */
+function loadHistory(){
+  const raw = localStorage.getItem('dual-ip-history');
+  try{
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr : [];
+  }catch{ return []; }
+}
+function renderHistory(){
+  const wrap = document.getElementById('history');
+  wrap.innerHTML = '';
+  const arr = loadHistory();
+  if(!arr.length){ wrap.innerHTML = '<div style="color:#666;font-size:13px;">No recent searches</div>'; return; }
+  arr.slice().reverse().forEach(item=>{
+    const btn = document.createElement('button');
+    btn.className = 'small-btn';
+    btn.style.border = '1px solid #e6eefc';
+    btn.style.background = '#fff';
+    btn.textContent = (item.ip || 'unknown') + (item.country_code ? ' • ' + item.country_code : '');
+    btn.onclick = ()=> { renderResultFromObject(item); window.scrollTo({top:0,behavior:'smooth'}); };
+    wrap.appendChild(btn);
+  });
+}
+function saveToHistory(obj){
+  const arr = loadHistory();
+  const filtered = arr.filter(x => x.ip !== obj.ip);
+  filtered.push(obj);
+  const sliced = filtered.slice(-8); // keep last 8
+  localStorage.setItem('dual-ip-history', JSON.stringify(sliced));
+  renderHistory();
+  const s = document.getElementById('status');
+  s.textContent = "✔ Saved to recent";
+  setTimeout(()=> s.textContent = '',1200);
+}
+
+/* render from saved object (no refetch) */
+function renderResultFromObject(obj){
+  const resultDiv = document.getElementById('result');
+  let html = '';
+  // single card with label derived from IP type
+  const label = obj.ip && obj.ip.includes(':') ? 'IPv6 (Saved)' : 'IPv4 (Saved)';
+  html += formatDetailsMerged(obj, label);
+  resultDiv.innerHTML = html;
+  attachHover();
+}
+
+/* attach hover effect on cards */
+function attachHover(){
+  if (window.matchMedia && window.matchMedia('(hover: hover)').matches) {
+    document.querySelectorAll("#result > .result-card").forEach(card=>{
+      card.addEventListener("mouseenter",()=>{
+        card.style.transform="translateY(-6px) scale(1.02)";
+        card.style.boxShadow="0 14px 34px rgba(0,124,240,0.35), 0 0 12px rgba(0,223,216,0.45)";
+      });
+      card.addEventListener("mouseleave",()=>{
+        card.style.transform="translateY(0)";
+        card.style.boxShadow="0 8px 22px rgba(0,0,0,0.12)";
+      });
+    });
+  }
+}
+
+/* main logic: fetch providers, render per-provider + final merged */
+async function getIPInfo(){
+  const ipInput=document.getElementById('ipInput').value.trim();
+  const status=document.getElementById('status');
+  const resultDiv=document.getElementById('result');
+  status.textContent='⏳ Loading…'; resultDiv.innerHTML='';
+  try{
+    if(ipInput){
+      // manual search: fetch all providers for given IP
+      const raws = await getIPDetailsRaw(ipInput);
+      if(!raws.length){
+        resultDiv.innerHTML = `<div style="padding:14px;border:1px solid #ffd2d2;background:#fff5f5;border-radius:12px;color:#b91c1c;text-align:center;">❌ No data found or providers blocked CORS.</div>`;
+        status.textContent='';
+        return;
+      }
+
+      let html = '';
+      // per-provider cards (preserve provider order)
+      for(const r of raws){
+        const merged = mergeProviderData([r], ipInput);
+        html += formatDetailsMerged(merged, `📌 ${r.__provider}`);
+      }
+
+      // final merged (all providers combined)
+      const finalMerged = mergeProviderData(raws, ipInput);
+      html += formatDetailsMerged(finalMerged, "✅ Final Merged Result");
+
+      resultDiv.innerHTML = html;
+      window.__lastResult = finalMerged;
+      attachHover(); renderHistory();
+      status.textContent='';
+    } else {
+      // auto-detect: show IPv6 (single merged) and IPv4 (provider-wise + final)
+      const [ipv6, ipv4] = await Promise.all([fetchIP('v6'), fetchIP('v4')]);
+      let html = '';
+
+      if(ipv6){
+        const raws6 = await getIPDetailsRaw(ipv6);
+        const merged6 = mergeProviderData(raws6, ipv6);
+        html += formatDetailsMerged(merged6, 'IPv6');
+      }
+
+      if(ipv4){
+        const raws4 = await getIPDetailsRaw(ipv4);
+        if(raws4 && raws4.length){
+          // provider cards for detected IPv4
+          for(const r of raws4){
+            const m4 = mergeProviderData([r], ipv4);
+            html += formatDetailsMerged(m4, `📌 ${r.__provider}`);
+          }
+          // final merged for IPv4
+          const final4 = mergeProviderData(raws4, ipv4);
+          html += formatDetailsMerged(final4, '✅ Final Merged Result (IPv4)');
+          window.__lastResult = final4;
+        } else {
+          html += `<div style="padding:14px;border:1px solid #ffe8b2;background:#fffbea;border-radius:12px;color:#92400e;text-align:center;">⚠️ IPv4 providers returned no data.</div>`;
+        }
+      }
+
+      if(!ipv6 && !ipv4){
+        html = `<div style="padding:14px;border:1px solid #ffd2d2;background:#fff5f5;border-radius:12px;color:#b91c1c;text-align:center;">⚠️ Could not detect your IP automatically.</div>`;
+      }
+
+      resultDiv.innerHTML = html;
+      attachHover(); renderHistory();
+      status.textContent='';
+    }
+  }catch(e){
+    console.error(e);
+    resultDiv.innerHTML = `<div style="padding:14px;border:1px solid #ffd2d2;background:#fff5f5;border-radius:12px;color:#b91c1c;text-align:center;">⚠️ Something went wrong. Please try again.</div>`;
+    status.textContent='';
+  }
+}
+
+/* copy/export buttons */
+document.getElementById('copyAllBtn').addEventListener('click', ()=>{
+  const last = window.__lastResult || null;
+  if(!last){ alert('No result yet'); return; }
+  copyText(JSON.stringify(last, null, 2));
+});
+document.getElementById('exportBtn').addEventListener('click', ()=>{
+  const last = window.__lastResult || null;
+  if(!last){ alert('No result yet'); return; }
+  downloadJSON(last);
+});
+
+/* onload init */
+window.onload = function(){
+  renderHistory();
+  setTimeout(()=>{ getIPInfo(); }, 250);
+};
+</script>
+<!--END: Dual IP Tracker (Clean — 7 providers + Final Merged)-->
